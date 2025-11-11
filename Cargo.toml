@@ -1,0 +1,11 @@
+[package]
+name = "dalyr"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dalybms = "0.1.6"
+serialport = "4.8.1"
+reqwest = { version = "0.12", features = ["json", "blocking"] }
+serde = "1.0.228"
+serde_json = "1.0"
