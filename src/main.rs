@@ -23,13 +23,16 @@ fn main() {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct AmpsMsg {
+struct SerialMsg {
     pub message: String,
+    pub id: String,
 }
 
-impl From<AmpsMsg> for Body {
-    fn from(res: AmpsMsg) -> Self {
-        Body::from(res.message)
+impl From<SerialMsg> for Body {
+    fn from(res: SerialMsg) -> Self {
+        let mut msg = res.message.to_owned();
+        msg.push_str(&res.id);
+        Body::from(msg)
     }
 }
 
@@ -40,8 +43,8 @@ fn arduino_read(arduino: &mut Box<dyn SerialPort>, client: &Client) {
         Ok(()) => {
             let check_1 = arduino_buffer[0];
             let check_2 = arduino_buffer[1];
-            let msg_size = arduino_buffer[2];
-            let dev_id = arduino_buffer[3];
+            let dev_id = arduino_buffer[2];
+            let msg_size = arduino_buffer[3];
             let msg_1 = arduino_buffer[4];
             let msg_2 = arduino_buffer[5];
             let msg_3 = arduino_buffer[6];
@@ -49,12 +52,12 @@ fn arduino_read(arduino: &mut Box<dyn SerialPort>, client: &Client) {
 
             if check_1 == 0xAA && check_2 == 0xBB {
                 let bytes: [u8; 4] = [msg_1, msg_2, msg_3, msg_4];
-                let amps = f32::from_ne_bytes(bytes);
-                let status = send_amps(client, amps);
+                let serial_data = f32::from_ne_bytes(bytes);
+                let status = send_serial(client, serial_data, dev_id);
 
                 println!(
                     "Received: {:X} {:X} | Size: {} | ID: {} | {} ",
-                    check_1, check_2, msg_size, dev_id, amps
+                    check_1, check_2, dev_id, msg_size, serial_data
                 );
                 println!("POST status: {}", status);
             }
@@ -64,9 +67,10 @@ fn arduino_read(arduino: &mut Box<dyn SerialPort>, client: &Client) {
     }
 }
 
-fn send_amps(client: &Client, amps: f32) -> String {
-    let b = AmpsMsg {
+fn send_serial(client: &Client, amps: f32, id: u8) -> String {
+    let b = SerialMsg {
         message: amps.to_string(),
+        id: id.to_string(),
     };
 
     let res = client
