@@ -8,19 +8,79 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/tarm/serial"
 )
 
 const UNIX_SOCKET = "/tmp/bluecollar.sock"
-
 const SERIAL_PORT = "/dev/ttyUSB0"
 const BAUD_RATE = 9600
+
+type Config struct {
+	UNIX_SOCKET string `json:"unix-socket"`
+	SERIAL_PORT string `json:"serial-port"`
+	BAUD_RATE   int    `json:"baud-rate"`
+}
 
 type SerialMsg struct {
 	Device int     `json:"device"`
 	Value  float64 `json:"value"`
+}
+
+func readConfig() (*Config, error) {
+	confDir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, fmt.Errorf("error fetching config dir: %w", err)
+	}
+
+	file, err := os.Open(filepath.Join(confDir, "juakaliSerial", "config.json"))
+	if err != nil {
+		return nil, fmt.Errorf("error opening config file: %w", err)
+	}
+	defer file.Close()
+
+	var conf Config
+	decoder := json.NewDecoder(file)
+	if err := decoder.Decode(&conf); err != nil {
+		return nil, fmt.Errorf("error decoding config: %w", err)
+	}
+
+	return &conf, nil
+}
+
+func makeConfigIfNeeded() error {
+	basicConfig := Config{
+		UNIX_SOCKET: "/tmp/bluecollar.sock",
+		SERIAL_PORT: "/dev/ttyUSB0",
+		BAUD_RATE:   9600,
+	}
+
+	conf, err := json.Marshal(basicConfig)
+	if err != nil {
+		return fmt.Errorf("error processing basic config: %w", err)
+	}
+
+	confDir, err := os.UserConfigDir()
+	if err != nil {
+		return fmt.Errorf("error fetching config dir: %w", err)
+	}
+
+	_, err = os.Stat(filepath.Join(confDir, "juakaliSerial", "config.json"))
+	if os.IsNotExist(err) {
+		if err := os.WriteFile("config.json", conf, 0644); err != nil {
+			return fmt.Errorf("error creating new basic config: %w", err)
+		}
+		fmt.Println("Created new basic config...")
+	} else if err != nil {
+		return fmt.Errorf("error while checking for file: %w", err)
+	} else {
+		fmt.Println("Found Config File...")
+	}
+
+	return nil
 }
 
 func sendSerialData(client *http.Client, pin string, data float64) error {
@@ -39,11 +99,36 @@ func sendSerialData(client *http.Client, pin string, data float64) error {
 }
 
 func main() {
-	fmt.Printf("Starting Serial Read on %s @ %d\n", SERIAL_PORT, BAUD_RATE)
+	var (
+		socket     string
+		serialPort string
+		baudRate   int
+	)
+
+	fmt.Println("Checking for config...")
+	if err := makeConfigIfNeeded(); err != nil {
+		fmt.Printf("There was an error while checking for or creating the config: %v\n", err)
+	}
+
+	conf, err := readConfig()
+	if err != nil {
+		fmt.Printf("There was an error while reading the config: %v\n", err)
+		fmt.Println("Falling back to default values...")
+
+		socket = UNIX_SOCKET
+		serialPort = SERIAL_PORT
+		baudRate = BAUD_RATE
+	} else {
+		socket = conf.UNIX_SOCKET
+		serialPort = conf.SERIAL_PORT
+		baudRate = conf.BAUD_RATE
+	}
+
+	fmt.Printf("Starting Serial Read on %s @ %d\n", serialPort, baudRate)
 
 	serialConf := &serial.Config{
-		Name:        SERIAL_PORT,
-		Baud:        BAUD_RATE,
+		Name:        serialPort,
+		Baud:        baudRate,
 		ReadTimeout: 1,
 		Size:        8,
 	}
@@ -51,14 +136,14 @@ func main() {
 	client := http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return net.Dial("unix", UNIX_SOCKET)
+				return net.Dial("unix", socket)
 			},
 		},
 	}
 
 	stream, err := serial.OpenPort(serialConf)
 	if err != nil {
-		fmt.Printf("Unable to open serial port %s: %v\n", SERIAL_PORT, err)
+		fmt.Printf("Unable to open serial port %s: %v\n", serialPort, err)
 		return
 	}
 
@@ -83,7 +168,7 @@ func main() {
 			}
 
 			if err := scanner.Err(); err != nil {
-				fmt.Printf("Error while scanning port %s: %v\n", SERIAL_PORT, err)
+				fmt.Printf("Error while scanning port %s: %v\n", serialPort, err)
 			}
 		}
 	}
