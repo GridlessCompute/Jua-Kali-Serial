@@ -100,4 +100,3 @@ This project uses the following Go modules:
 
 - `github.com/tarm/serial` for serial communication.
 - `github.com/gin-gonic/gin` (and its dependencies) for web server interaction, although it's only used for the http client in this case.
-

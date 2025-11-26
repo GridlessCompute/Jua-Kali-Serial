@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,10 @@ type Config struct {
 type SerialMsg struct {
 	Device int     `json:"device"`
 	Value  float64 `json:"value"`
+}
+
+type SerialMsgMaster struct {
+	Msg []SerialMsg `json:"msg"`
 }
 
 func readConfig() (*Config, error) {
@@ -58,7 +63,7 @@ func makeConfigIfNeeded() error {
 		BAUD_RATE:   9600,
 	}
 
-	conf, err := json.Marshal(basicConfig)
+	conf, err := json.MarshalIndent(basicConfig, "", "  ")
 	if err != nil {
 		return fmt.Errorf("error processing basic config: %w", err)
 	}
@@ -68,11 +73,19 @@ func makeConfigIfNeeded() error {
 		return fmt.Errorf("error fetching config dir: %w", err)
 	}
 
-	_, err = os.Stat(filepath.Join(confDir, "juakaliSerial", "config.json"))
+	folderpath := filepath.Join(confDir, "juakaliSerial")
+	confPath := filepath.Join(folderpath, "config.json")
+
+	_, err = os.Stat(confPath)
 	if os.IsNotExist(err) {
-		if err := os.WriteFile("config.json", conf, 0644); err != nil {
-			return fmt.Errorf("error creating new basic config: %w", err)
+		if err := os.Mkdir(folderpath, 0755); err != nil {
+			return fmt.Errorf("error creating new basic config folder: %w", err)
 		}
+
+		if err := os.WriteFile(confPath, conf, 0644); err != nil {
+			return fmt.Errorf("error creating new basic config folder: %w", err)
+		}
+
 		fmt.Println("Created new basic config...")
 	} else if err != nil {
 		return fmt.Errorf("error while checking for file: %w", err)
@@ -150,18 +163,18 @@ func main() {
 	for {
 		scanner := bufio.NewScanner(stream)
 		for scanner.Scan() {
-			var data []SerialMsg
+			var data SerialMsgMaster
 			line := scanner.Text()
 
 			if err := json.Unmarshal([]byte(line), &data); err != nil {
 				fmt.Printf("Error while Parsing serial line: %v\n", err)
 			}
 
-			for _, dataPoint := range data {
+			for _, dataPoint := range data.Msg {
 				if err := sendSerialData(
 					&client,
 					strconv.Itoa(dataPoint.Device),
-					dataPoint.Value,
+					math.Abs(dataPoint.Value),
 				); err != nil {
 					fmt.Printf("Error sending data from A0: %v\n", err)
 				}
