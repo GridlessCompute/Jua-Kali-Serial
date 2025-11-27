@@ -41,7 +41,7 @@ func readConfig() (*Config, error) {
 		return nil, fmt.Errorf("error fetching config dir: %w", err)
 	}
 
-	file, err := os.Open(filepath.Join(confDir, "juakaliSerial", "config.json"))
+	file, err := os.Open(filepath.Join(confDir, "juakali", "serialConfig.json"))
 	if err != nil {
 		return nil, fmt.Errorf("error opening config file: %w", err)
 	}
@@ -73,15 +73,20 @@ func makeConfigIfNeeded() error {
 		return fmt.Errorf("error fetching config dir: %w", err)
 	}
 
-	folderpath := filepath.Join(confDir, "juakaliSerial")
+	folderpath := filepath.Join(confDir, "juakali")
 	confPath := filepath.Join(folderpath, "config.json")
+
+	_, err = os.Stat(folderpath)
+	if os.IsNotExist(err) {
+		if err := os.Mkdir(folderpath, 0755); err != nil {
+			return fmt.Errorf("error creating new config directory: %v\n", err)
+		}
+
+		fmt.Println("Created New Config Dir...")
+	}
 
 	_, err = os.Stat(confPath)
 	if os.IsNotExist(err) {
-		if err := os.Mkdir(folderpath, 0755); err != nil {
-			return fmt.Errorf("error creating new basic config folder: %w", err)
-		}
-
 		if err := os.WriteFile(confPath, conf, 0644); err != nil {
 			return fmt.Errorf("error creating new basic config folder: %w", err)
 		}
