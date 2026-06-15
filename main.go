@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/tarm/serial"
 )
@@ -41,7 +42,7 @@ func readConfig() (*Config, error) {
 		return nil, fmt.Errorf("error fetching config dir: %w", err)
 	}
 
-	file, err := os.Open(filepath.Join(confDir, "juakali", "serialConfig.json"))
+	file, err := os.Open(filepath.Join(confDir, "juakali", "serial.json"))
 	if err != nil {
 		return nil, fmt.Errorf("error opening config file: %w", err)
 	}
@@ -74,26 +75,24 @@ func makeConfigIfNeeded() error {
 	}
 
 	folderpath := filepath.Join(confDir, "juakali")
-	confPath := filepath.Join(folderpath, "config.json")
+	confPath := filepath.Join(folderpath, "serial.json")
 
 	_, err = os.Stat(folderpath)
 	if os.IsNotExist(err) {
-		if err := os.Mkdir(folderpath, 0755); err != nil {
-			return fmt.Errorf("error creating new config directory: %v\n", err)
+		if err := os.MkdirAll(folderpath, 0755); err != nil {
+			return fmt.Errorf("error creating config directory: %w", err)
 		}
-
 		fmt.Println("Created New Config Dir...")
 	}
 
 	_, err = os.Stat(confPath)
 	if os.IsNotExist(err) {
 		if err := os.WriteFile(confPath, conf, 0644); err != nil {
-			return fmt.Errorf("error creating new basic config folder: %w", err)
+			return fmt.Errorf("error creating new basic config: %w", err)
 		}
-
 		fmt.Println("Created new basic config...")
 	} else if err != nil {
-		return fmt.Errorf("error while checking for file: %w", err)
+		return fmt.Errorf("error checking config file: %w", err)
 	} else {
 		fmt.Println("Found Config File...")
 	}
@@ -102,17 +101,22 @@ func makeConfigIfNeeded() error {
 }
 
 func sendSerialData(client *http.Client, pin string, data float64) error {
-	json, err := json.Marshal(map[string]any{"id": pin, "message": data})
-	fmt.Println((string(json)))
+	payload, err := json.Marshal(map[string]any{"id": pin, "message": data})
 	if err != nil {
-		return fmt.Errorf("error while converting data to json: %w", err)
+		return fmt.Errorf("error converting data to JSON: %w", err)
+	}
+	fmt.Println(string(payload))
+
+	resp, err := client.Post("http://socket/serial", "application/json", bytes.NewBuffer(payload))
+	if err != nil {
+		return fmt.Errorf("error sending POST request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("unexpected status code from server: %d", resp.StatusCode)
 	}
 
-	resp, err := client.Post("http://socket/serial", "application/json", bytes.NewBuffer(json))
-	if err != nil {
-		return fmt.Errorf("error while sending POST request: %w", err)
-	}
-	resp.Body.Close()
 	return nil
 }
 
@@ -125,14 +129,12 @@ func main() {
 
 	fmt.Println("Checking for config...")
 	if err := makeConfigIfNeeded(); err != nil {
-		fmt.Printf("There was an error while checking for or creating the config: %v\n", err)
+		fmt.Fprintf(os.Stderr, "There was an error checking/creating the config: %v\n", err)
 	}
 
 	conf, err := readConfig()
 	if err != nil {
-		fmt.Printf("There was an error while reading the config: %v\n", err)
-		fmt.Println("Falling back to default values...")
-
+		fmt.Fprintf(os.Stderr, "There was an error reading the config: %v\nFalling back to default values...\n", err)
 		socket = UNIX_SOCKET
 		serialPort = SERIAL_PORT
 		baudRate = BAUD_RATE
@@ -145,13 +147,13 @@ func main() {
 	fmt.Printf("Starting Serial Read on %s @ %d\n", serialPort, baudRate)
 
 	serialConf := &serial.Config{
-		Name:        serialPort,
-		Baud:        baudRate,
-		ReadTimeout: 1,
-		Size:        8,
+		Name: serialPort,
+		Baud: baudRate,
+		Size: 8,
 	}
 
 	client := http.Client{
+		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return net.Dial("unix", socket)
@@ -161,33 +163,36 @@ func main() {
 
 	stream, err := serial.OpenPort(serialConf)
 	if err != nil {
-		fmt.Printf("Unable to open serial port %s: %v\n", serialPort, err)
-		return
+		fmt.Fprintf(os.Stderr, "Unable to open serial port %s: %v\n", serialPort, err)
+		os.Exit(1)
 	}
+	defer stream.Close()
 
-	for {
-		scanner := bufio.NewScanner(stream)
-		for scanner.Scan() {
-			var data SerialMsgMaster
-			line := scanner.Text()
+	scanner := bufio.NewScanner(stream)
+	for scanner.Scan() {
+		var data SerialMsgMaster
+		line := scanner.Text()
 
-			if err := json.Unmarshal([]byte(line), &data); err != nil {
-				fmt.Printf("Error while Parsing serial line: %v\n", err)
-			}
+		if err := json.Unmarshal([]byte(line), &data); err != nil {
+			fmt.Fprintf(os.Stderr, "Error parsing serial line: %v\n", err)
+			continue
+		}
 
-			for _, dataPoint := range data.Msg {
-				if err := sendSerialData(
-					&client,
-					strconv.Itoa(dataPoint.Device),
-					math.Abs(dataPoint.Value),
-				); err != nil {
-					fmt.Printf("Error sending data from A0: %v\n", err)
-				}
-			}
-
-			if err := scanner.Err(); err != nil {
-				fmt.Printf("Error while scanning port %s: %v\n", serialPort, err)
+		for _, dataPoint := range data.Msg {
+			if err := sendSerialData(
+				&client,
+				strconv.Itoa(dataPoint.Device),
+				math.Abs(dataPoint.Value),
+			); err != nil {
+				fmt.Fprintf(os.Stderr, "Error sending data from device %d: %v\n", dataPoint.Device, err)
 			}
 		}
 	}
+
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error scanning port %s: %v\n", serialPort, err)
+		os.Exit(1)
+	}
+
+	fmt.Println("Serial scanner exited cleanly.")
 }
